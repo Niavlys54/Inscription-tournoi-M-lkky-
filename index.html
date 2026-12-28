@@ -284,7 +284,13 @@
                 <select id="res-system" onchange="updateResultsSystem()" style="border:1px solid #cbd5e1; border-radius:8px; padding:8px; background:white;">
                     <option value="classic">Poules et phases finales</option>
                     <option value="swiss">Système suisse — classement final</option>
+                    <option value="bazar">Système Bazar — classement individuel</option>
                 </select>
+                <fieldset id="res-bazar-fields" style="display:none; border:1px solid #cbd5e1; border-radius:8px; padding:12px;">
+                    <legend style="font-weight:bold; font-size:0.875rem;">Classement individuel des joueurs de Pagny</legend>
+                    <small style="color:#64748b;">Indique la place de chaque participant. Laisse vide les joueurs absents.</small>
+                    <div id="res-bazar-players" style="display:grid; gap:8px; margin-top:8px;"></div>
+                </fieldset>
                 <div id="res-swiss-fields" style="display:none;">
                     <label for="res-ranking" style="font-weight:bold; font-size:0.8125rem;">Classement final des joueurs ou équipes de Pagny</label>
                     <textarea id="res-ranking" rows="3" maxlength="2000" placeholder="Ex : Jacques et Laura : 12e" style="width:100%; border:1px solid #cbd5e1; border-radius:8px; padding:8px; box-sizing:border-box;"></textarea>
@@ -760,6 +766,20 @@
                 for (const [dayId, day] of competitions) {
                     const date = day.date || tournament.date || '';
                     if (date.slice(0, 4) !== String(year)) continue;
+                    if (day.results?.system === 'bazar') {
+                        const key = JSON.stringify([tournament.id, dayId, 'bazar']);
+                        const entry = Object.values(day.results.bazar || {}).find(item => String(item?.playerId) === String(memberId));
+                        if (!seen.has(key) && entry && Number.isSafeInteger(entry.rank) && entry.rank > 0) {
+                            seen.add(key);
+                            records.push({
+                                tournament:tournament.name, team:'', date, dayId,
+                                format:day.format || tournament.format, tableau:'Système Bazar',
+                                group:'bazar', phase:'Classement final', rank:entry.rank,
+                                winner:entry.rank === 1, podium:entry.rank <= 3
+                            });
+                        }
+                        continue;
+                    }
                     for (const [teamKey, team] of Object.entries(day.teams || {})) {
                         if (!(team.playerIds || []).some(id => String(id) === String(memberId))) continue;
                         const result = team.results;
@@ -783,7 +803,7 @@
                 }
             }
             records.sort((a, b) => b.date.localeCompare(a.date));
-            const groups = ['principal', 'consolante', 'swiss', 'other'].map(key => {
+            const groups = ['principal', 'consolante', 'swiss', 'bazar', 'other'].map(key => {
                 const matches = records.filter(record => record.group === key);
                 return {key, count:matches.length, wins:matches.filter(r => r.winner).length, podiums:matches.filter(r => r.podium).length};
             });
@@ -792,10 +812,10 @@
 
         function renderPlayerPerformance(memberId) {
             const {records, groups} = playerPerformance(memberId, state.tournaments);
-            if (!records.length) return '<p style="margin:0;">Aucun résultat d’équipe enregistré en 2026. Pour alimenter ce bilan, renseigne « Résultat de l’équipe » sur sa fiche tournoi.</p>';
-            const labels = {principal:'Principal', consolante:'Consolante', swiss:'Système suisse', other:'Autres tableaux'};
+            if (!records.length) return '<p style="margin:0;">Aucun résultat enregistré en 2026. Pour alimenter ce bilan, renseigne « Résultat de l’équipe » ou le classement Bazar sur la fiche tournoi.</p>';
+            const labels = {principal:'Principal', consolante:'Consolante', swiss:'Système suisse', bazar:'Système Bazar (individuel)', other:'Autres tableaux'};
             return `
-                <strong>${records.length} résultat${records.length > 1 ? 's' : ''} d’équipe en 2026</strong>
+                <strong>${records.length} résultat${records.length > 1 ? 's' : ''} en 2026</strong>
                 <div style="display:grid; gap:6px; margin-top:8px;">
                     ${groups.filter(group => group.count).map(group => `<div><strong>${labels[group.key]} :</strong> ${group.wins} victoire${group.wins > 1 ? 's' : ''} · ${group.podiums} podium${group.podiums > 1 ? 's' : ''} <span style="color:#64748b;">(sur ${group.count} résultat${group.count > 1 ? 's' : ''})</span></div>`).join('')}
                 </div>
@@ -804,7 +824,7 @@
                     <ul style="margin:8px 0 0; padding-left:18px; display:grid; gap:10px;">
                         ${records.map(record => `<li><strong>${escapeText(record.tournament)}</strong><br>
                             ${escapeText(record.date.split('-').reverse().join('/'))} · ${escapeText(record.format === 'Quadrette' ? 'Quadruplette' : record.format)}<br>
-                            ${escapeText(record.team)} — ${escapeText(record.tableau)}<br>
+                            ${record.team ? escapeText(record.team) + ' — ' : ''}${escapeText(record.tableau)}<br>
                             <strong>${record.rank !== null ? (record.rank === 1 ? '1er' : record.rank + 'e') : escapeText(record.phase)}</strong>${record.winner ? ' 🏆' : record.podium ? ' 🏅' : ''}
                         </li>`).join('')}
                     </ul>
@@ -908,12 +928,31 @@
         }
 
         function updateResultsSystem() {
-            const swiss = document.getElementById('res-system').value === 'swiss';
+            const system = document.getElementById('res-system').value;
+            const swiss = system === 'swiss';
             document.getElementById('res-swiss-fields').style.display = swiss ? 'block' : 'none';
+            document.getElementById('res-bazar-fields').style.display = system === 'bazar' ? 'block' : 'none';
             document.getElementById('res-ranking').required = swiss;
             ['res-poules-fields', 'res-phase-label', 'res-phase'].forEach(id => {
-                document.getElementById(id).style.display = swiss ? 'none' : '';
+                document.getElementById(id).style.display = swiss || system === 'bazar' ? 'none' : '';
             });
+        }
+
+        function bazarRanking(results) {
+            return Object.values(results?.bazar || {})
+                .filter(entry => entry && Number.isSafeInteger(entry.rank) && entry.rank > 0)
+                .sort((a, b) => a.rank - b.rank);
+        }
+
+        function renderBazarInputs(tournament, results) {
+            const ranks = new Map(bazarRanking(results).map(entry => [String(entry.playerId), entry.rank]));
+            const registered = m => tournament?.statuses?.[m.id] === 'registered' ? 0 : 1;
+            return state.members.filter(m => !m.isGuest)
+                .sort((a, b) => registered(a) - registered(b))
+                .map(m => `<label style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:0.875rem;">
+                    <span>${escapeText(m.name)}</span>
+                    <input type="number" class="res-bazar-rank" data-player-id="${escapeText(String(m.id))}" min="1" step="1" placeholder="Place" value="${ranks.get(String(m.id)) ?? ''}" style="width:90px; border:1px solid #cbd5e1; border-radius:8px; padding:8px;">
+                </label>`).join('');
         }
 
         function updateTeamResultsSystem() {
@@ -933,7 +972,8 @@
             document.getElementById('res-day-id').value = dayId;
             const tournament = state.tournaments.find(item => item.id === tournamentId);
             const t = dayId ? tournament.days[dayId] : tournament;
-            document.getElementById('res-system').value = t?.results?.system === 'swiss' ? 'swiss' : 'classic';
+            document.getElementById('res-system').value = ['swiss', 'bazar'].includes(t?.results?.system) ? t.results.system : 'classic';
+            document.getElementById('res-bazar-players').innerHTML = renderBazarInputs(tournament, t?.results);
             document.getElementById('res-ranking').value = t?.results?.ranking || '';
             document.getElementById('res-day-label').textContent = dayId ? dayLabel(t) : '';
             document.getElementById('res-player-count').value = t?.results?.playerCount ?? '';
@@ -942,7 +982,7 @@
             });
             if (t && t.results) {
                 document.getElementById('res-poules').value = t.results.poules || '';
-                document.getElementById('res-phase').value = (t.results.system === 'swiss' ? t.results.classicPhase : t.results.phase) || 'Non sorti des poules';
+                document.getElementById('res-phase').value = (['swiss', 'bazar'].includes(t.results.system) ? t.results.classicPhase : t.results.phase) || 'Non sorti des poules';
                 document.getElementById('res-details').value = t.results.details || '';
             } else {
                 document.getElementById('res-poules').value = '';
@@ -969,9 +1009,20 @@
             const swiss = document.getElementById('res-system').value === 'swiss';
             const ranking = document.getElementById('res-ranking').value.trim();
             if (swiss && (!ranking || ranking.length > 2000)) return alert("Indique le classement final (2 000 caractères maximum).");
+            const isBazar = document.getElementById('res-system').value === 'bazar';
+            let bazar = competition.results?.bazar || null;
+            if (isBazar) {
+                bazar = Array.from(document.querySelectorAll('.res-bazar-rank'))
+                    .filter(input => String(input.value).trim() !== '')
+                    .map(input => ({playerId:input.dataset.playerId, rank:Number(input.value)}));
+                if (!bazar.length || bazar.some(entry => !Number.isSafeInteger(entry.rank) || entry.rank < 1)) {
+                    return alert("Indique la place d’au moins un joueur (nombre entier supérieur à zéro).");
+                }
+            }
             const resultsData = {
                 ...(competition?.results || {}),
-                system: swiss ? 'swiss' : 'classic',
+                system: isBazar ? 'bazar' : swiss ? 'swiss' : 'classic',
+                bazar,
                 ranking,
                 classicPhase: document.getElementById('res-phase').value,
                 playerCount,
@@ -979,7 +1030,7 @@
                     place, document.getElementById(`res-podium-${place}`).value.trim().slice(0, 200)
                 ])),
                 poules: document.getElementById('res-poules').value,
-                phase: swiss ? 'Classement final' : document.getElementById('res-phase').value,
+                phase: swiss || isBazar ? 'Classement final' : document.getElementById('res-phase').value,
                 details: document.getElementById('res-details').value
             };
             db.ref(competitionPath(tournamentId, dayId) + '/results').set(resultsData)
@@ -1364,6 +1415,12 @@
                                 ${results.system === 'swiss' ? `
                                     <div><strong>Système suisse</strong></div>
                                     <div style="white-space:pre-line;"><strong>Classement final :</strong> ${escapeText(results.ranking) || 'Non renseigné'}</div>
+                                ` : results.system === 'bazar' ? `
+                                    <div><strong>Système Bazar — classement individuel</strong></div>
+                                    ${bazarRanking(results).map(entry => {
+                                        const member = state.members.find(m => String(m.id) === String(entry.playerId));
+                                        return member ? `<div><strong>${entry.rank === 1 ? '1er' : entry.rank + 'e'}</strong> — ${escapeText(member.name)}</div>` : '';
+                                    }).join('')}
                                 ` : `
                                     <div><strong>Matin (Poules) :</strong> ${escapeText(results.poules) || 'Non renseigné'}</div>
                                     <div><strong>Résultat principal :</strong> <span style="background: #fde047; padding: 2px 6px; border-radius: 4px; font-weight: bold;">${escapeText(results.phase)}</span></div>
